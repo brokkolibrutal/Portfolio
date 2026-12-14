@@ -519,6 +519,7 @@ if not aktiv.empty:
         styled_df,
         use_container_width=True,
         hide_index=True,
+        height=740,
         on_select="rerun",
         selection_mode="single-row",
         column_config={
