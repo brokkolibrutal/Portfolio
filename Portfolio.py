@@ -102,6 +102,8 @@ ISIN_TO_TICKER = {
     "US92345Y1064": "VRSK",       # Verisk Analytics
     "US92826C8394": "V",          # Visa
     "US92936U1097": "WPC",        # W.P. Carey
+    "US00130H1059": "AES",        # AES Corp
+    "US0080731088": "AVAV",       # AeroVironment
 }
 
 @st.cache_data(ttl=300)
