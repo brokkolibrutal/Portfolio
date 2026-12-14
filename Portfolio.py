@@ -6,6 +6,7 @@ import altair as alt
 import matplotlib.pyplot as plt
 import io
 import base64
+from collections import deque
 from datetime import datetime, timedelta
 
 st.set_page_config(page_title="Brokkoli Portfolio-Monitor", layout="wide")
@@ -172,7 +173,6 @@ def get_quote_snapshots(isins_tuple):
             else:
                 prev_1y_eur = float(close_eur.iloc[0])
 
-            # 1-Jahres-Reihe für Mini-Chart & Pop-up
             series_1y = close_eur[close_eur.index >= target_1y]
             if series_1y.empty:
                 series_1y = close_eur
@@ -330,7 +330,7 @@ def show_stock_popup(stock_row, snap):
 
         c1, c2, c3 = st.columns(3)
         c1.metric("Aktueller Kurs", f"{cur_p:,.2f} €".replace(",", "X").replace(".", ",").replace("X", "."))
-        c2.metric("Dein Einstand", f"{einstand:,.2f} €".replace(",", "X").replace(".", ",").replace("X", "."))
+        c2.metric("FIFO-Einstand", f"{einstand:,.2f} €".replace(",", "X").replace(".", ",").replace("X", "."))
         c3.metric("1-Jahres-Trend", f"{perf_1y:+.2f} %")
 
         df_pop = s_1y.reset_index()
@@ -345,7 +345,6 @@ def show_stock_popup(stock_row, snap):
             ]
         )
 
-        # Gestrichelte Linie für deinen Einstandskurs
         einstand_rule = alt.Chart(pd.DataFrame({"y": [einstand]})).mark_rule(
             color="#FFA500",
             strokeDash=[5, 5],
@@ -353,7 +352,7 @@ def show_stock_popup(stock_row, snap):
         ).encode(y="y:Q")
 
         st.altair_chart((chart + einstand_rule).properties(height=360).interactive(bind_y=False), use_container_width=True)
-        st.caption("🟠 Gestrichelte Linie = Dein durchschnittlicher Einstandskurs")
+        st.caption("🟠 Gestrichelte Linie = Dein aktueller FIFO-Einstandskurs")
     else:
         st.info("Für diese Position liegen keine historischen 1-Jahres-Marktdaten bei Yahoo Finance vor.")
 
@@ -365,7 +364,7 @@ if st.button("🔄 Daten jetzt neu aus GDrive laden"):
 
 df = load_transactions()
 
-# --- 3. BESTAND & DURCHSCHNITTSKURS BERECHNEN ---
+# --- 3. BESTAND & FIFO-EINSTANDSKURS BERECHNEN ---
 valid_types = ["Kauf", "Verkauf"]
 trades = df[df["Typ"].isin(valid_types) & (df["ISIN"] != "-")].copy()
 
@@ -373,27 +372,36 @@ portfolio_list = []
 for isin, group in trades.groupby("ISIN"):
     group = group.sort_values(by="Datum", ascending=True)
 
-    bestand = 0.0
-    investiert = 0.0
-    first_buy_date = group["Datum"].min()
+    # FIFO-Queue: speichert [Stückzahl, Gesamtkosten_der_Tranche]
+    fifo_lots = deque()
 
     for _, row in group.iterrows():
         stk = row["Stückzahl_num"]
         wert = row["Gesamtwert_num"]
         typ = row["Typ"]
 
-        if typ == "Kauf":
-            investiert += wert
-            bestand += stk
-        elif typ == "Verkauf":
-            if bestand > 0:
-                avg_price = investiert / bestand
-                investiert -= (stk * avg_price)
-            bestand -= stk
+        if typ == "Kauf" and stk > 0:
+            fifo_lots.append([stk, wert])
+        elif typ == "Verkauf" and stk > 0:
+            to_sell = stk
+            while to_sell > 1e-9 and fifo_lots:
+                lot_qty, lot_cost = fifo_lots[0]
+                if lot_qty <= to_sell + 1e-9:
+                    to_sell -= lot_qty
+                    fifo_lots.popleft()
+                else:
+                    cost_per_share = lot_cost / lot_qty
+                    fifo_lots[0][0] = lot_qty - to_sell
+                    fifo_lots[0][1] = lot_cost - (to_sell * cost_per_share)
+                    to_sell = 0.0
+
+    bestand = sum(lot[0] for lot in fifo_lots)
+    investiert = sum(lot[1] for lot in fifo_lots)
 
     if bestand > 0.001:
         einstandskurs = investiert / bestand
         name = group["Name"].iloc[-1]
+        first_buy_date = group[group["Typ"] == "Kauf"]["Datum"].min()
         portfolio_list.append({
             "ISIN": isin,
             "Name": name,
@@ -513,7 +521,6 @@ if not aktiv.empty:
         }
     )
 
-    # Wenn eine Zeile angeklickt wurde -> Pop-up öffnen
     if event and event.selection and event.selection.rows:
         selected_idx = event.selection.rows[0]
         selected_row = aktiv.iloc[selected_idx]
