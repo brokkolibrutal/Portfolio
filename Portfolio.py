@@ -58,7 +58,11 @@ def load_transactions():
     if "ISIN" in df.columns:
         df["ISIN"] = df["ISIN"].astype(str).str.strip()
     if "Datum" in df.columns:
-        df["Datum"] = pd.to_datetime(df["Datum"], format="mixed", dayfirst=True, errors="coerce")
+        # Sauberes Parsing ohne Tag/Monat-Verdreher bei YYYY-MM-DD
+        s_dt = df["Datum"].astype(str).str.strip()
+        parsed_iso = pd.to_datetime(s_dt, format="%Y-%m-%d", errors="coerce")
+        parsed_de = pd.to_datetime(s_dt, format="%d.%m.%Y", errors="coerce")
+        df["Datum"] = parsed_iso.fillna(parsed_de)
     return df
 
 # Vollständiges ISIN-zu-Ticker-Mapping
@@ -68,6 +72,7 @@ ISIN_TO_TICKER = {
     "DE0006452907": "NEM.DE",     # Nemetschek
     "DE0007164600": "SAP.DE",     # SAP SE
     "DE000A0D9PT0": "MTX.DE",     # MTU Aero Engines
+    "DE000A2YN900": "TMV.DE",     # TeamViewer
     "DK0062498333": "NOV.DE",     # Novo-Nordisk B
     "FR0000120321": "OR.PA",      # L'Oreal
     "KYG694511059": "PAX",        # Patria Investments
@@ -75,6 +80,8 @@ ISIN_TO_TICKER = {
     "NL0000235190": "AIR.DE",     # Airbus
     "NL0000395903": "WKL.AS",     # Wolters Kluwer
     "NO0012470089": "TOM.OL",     # Tomra Systems
+    "US00130H1059": "AES",        # AES Corp
+    "US0080731088": "AVAV",       # AeroVironment
     "US0091581068": "APD",        # Air Products & Chemicals
     "US02079K1079": "GOOG",       # Alphabet C
     "US0231351067": "AMZN",       # Amazon.com
@@ -86,7 +93,9 @@ ISIN_TO_TICKER = {
     "US3131483063": "AGM",        # Federal Agricultural Mortgage
     "US3703341046": "GIS",        # General Mills
     "US4523271090": "ILMN",       # Illumina
+    "US4581401001": "INTC",       # Intel
     "US46625H1005": "JPM",        # JPMorgan Chase
+    "US47759T1007": "JKS",        # JinkoSolar ADR
     "US4943681035": "KMB",        # Kimberly-Clark
     "US5738741041": "MRVL",       # Marvell Technology
     "US59522J1034": "MAA",        # Mid-America Apartment Communities
@@ -98,12 +107,12 @@ ISIN_TO_TICKER = {
     "US8288061091": "SPG",        # Simon Property Group
     "US8326964058": "SJM",        # J.M. Smucker
     "US84624L1061": "A42D4F.SG",  # Space Exploration Technologies A
+    "US8807701029": "TER",        # Teradyne
+    "US9043112062": "UA",         # Under Armour C
     "US9113121068": "UPS",        # United Parcel Service 'B'
     "US92345Y1064": "VRSK",       # Verisk Analytics
     "US92826C8394": "V",          # Visa
     "US92936U1097": "WPC",        # W.P. Carey
-    "US00130H1059": "AES",        # AES Corp
-    "US0080731088": "AVAV",       # AeroVironment
 }
 
 @st.cache_data(ttl=300)
@@ -198,7 +207,7 @@ def get_quote_snapshots(isins_tuple):
 def build_history_series(df_input, current_prices_dict):
     """Berechnet die tägliche Entwicklung von Depotwert und Netto-Einzahlungen ab 2017."""
     df_all = df_input.dropna(subset=["Datum"]).copy()
-    df_all = df_all.sort_values(by="Datum")
+    df_all = df_all.sort_values(by="Datum", kind="mergesort")
 
     end_dt = pd.Timestamp.today().normalize()
     start_dt = df_all["Datum"].min().normalize()
@@ -372,7 +381,7 @@ trades = df[df["Typ"].isin(valid_types) & (df["ISIN"] != "-")].copy()
 
 portfolio_list = []
 for isin, group in trades.groupby("ISIN"):
-    group = group.sort_values(by="Datum", ascending=True)
+    group = group.sort_values(by="Datum", ascending=True, kind="mergesort")
 
     # FIFO-Queue: speichert [Stückzahl, Gesamtkosten_der_Tranche]
     fifo_lots = deque()
